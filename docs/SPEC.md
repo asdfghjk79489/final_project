@@ -50,3 +50,52 @@
 - 第一阶段验收：注册 A、B；`discover(skill="math")` 返回 `["found", ["A", "B"]]`；向指定节点 A 提交 T1 返回 `[["start","T1","A"]]`；A 的 done 返回 `[["result","T1"]]`；两次快照前后一致且最终 active 为空。
 - 公开测试命令 `python run_public_tests.py`，第一阶段至少覆盖 01 注册、02 重复注册、05 按 ID、06 按能力、07 能力缺失、08 能力变化、09 转发、10 关联结果、11 指定接收端、12 无路由、28 重复请求、29 运行快照。
 - 后续阶段（故障改路、容量排队、前驱与并行汇合、超时与取消、custom 策略）在 PLAN.md 中单列，接口保持兼容。
+
+## 6. 时序图
+
+### 6.1 成功交换时序
+
+```mermaid
+sequenceDiagram
+    participant U as 请求方/操作台
+    participant S as Switch
+    participant A as Agent A
+    U->>S: register(A: math, cap=1, delay=2, cost=2)
+    S-->>U: []
+    U->>S: register(B: math, cap=1, delay=5, cost=2)
+    S-->>U: []
+    U->>S: discover(skill=math)
+    S-->>U: [["found",["A","B"]]]
+    U->>S: request(T1, skill=math, target=A, deadline=15)
+    S-->>U: [["start","T1","A"]]
+    Note over S: running["T1"]="A"，占用 A 一个并发位
+    A->>S: done(id=T1, agent=A)
+    S-->>U: [["result","T1"]]
+    Note over S: 释放 A，completed.add("T1")
+    U->>S: snapshot()
+    S-->>U: {"online":["A","B"],"waiting":[],"active":{}}
+```
+
+### 6.2 故障恢复时序
+
+```mermaid
+sequenceDiagram
+    participant U as 请求方/操作台
+    participant S as Switch
+    participant A as Agent A
+    participant B as Agent B
+    U->>S: register(A)、register(B)
+    U->>S: request(T1, skill=math, deadline=15)
+    S-->>U: [["start","T1","A"]]
+    U->>S: offline(id=A)（第 1 秒）
+    Note over S: 删除 A，T1 从 running 回到 waiting 队首
+    S-->>U: [["start","T1","B"]]
+    A->>S: done(id=T1, agent=A)（第 2 秒，旧回执）
+    S-->>U: []
+    Note over S: running["T1"]=="B"，核对执行者不符，忽略旧回执
+    B->>S: done(id=T1, agent=B)（第 3 秒）
+    S-->>U: [["result","T1"]]
+    U->>S: snapshot()
+    S-->>U: {"online":["B"],"waiting":[],"active":{}}
+```
+
