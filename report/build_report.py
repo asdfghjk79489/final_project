@@ -1,13 +1,21 @@
-"""基于学校答题纸模板 report/REPORT.docx 填写完整期末项目报告。
+"""基于学校答题纸模板 report/REPORT_TEMPLATE.docx 填写完整期末项目报告。
 
 运行：python report/build_report.py
 正文数据全部来自 results/raw_data.json 与实测记录，不手写编造数值。
+版式约定：
+  - 签名页（答题纸封面 + 诚信承诺书）完全沿用模板固定格式，仅填学号姓名，签名留空；
+  - 签名页独立为第 1 节，后接一个空白页为第 2 节，两节均不显示页码；
+  - 报告正文为第 3 节，页码从 1 重新编号，页脚沿用模板的居中「第 X 页  共 Y 页」格式，
+    其中 Y 为报告正文节页数（SECTIONPAGES 域），与「报告部分从第 1 页起」一致。
 """
 import json
+from copy import deepcopy
 from pathlib import Path
 
 from docx import Document
+from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
@@ -32,12 +40,14 @@ def set_font(run, name="宋体", size=10.5, bold=False, color=None):
     rfonts.set(qn("w:eastAsia"), name)
 
 
-def para(doc, text, size=10.5, bold=False, name="宋体", align=None, space_after=6):
+def para(doc, text, size=10.5, bold=False, name="宋体",
+         align=WD_ALIGN_PARAGRAPH.JUSTIFY, space_after=6, indent=True):
     p = doc.add_paragraph()
-    if align is not None:
-        p.alignment = align
+    p.alignment = align
+    p.paragraph_format.line_spacing = 1.3
     p.paragraph_format.space_after = Pt(space_after)
-    p.paragraph_format.line_spacing = 1.35
+    if indent and align in (None, WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.JUSTIFY):
+        p.paragraph_format.first_line_indent = Pt(size * 2)
     set_font(p.add_run(text), name, size, bold)
     return p
 
@@ -45,32 +55,58 @@ def para(doc, text, size=10.5, bold=False, name="宋体", align=None, space_afte
 def heading(doc, text, level=1):
     sizes = {1: 15, 2: 12.5, 3: 11}
     p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
     p.paragraph_format.space_before = Pt(12 if level == 1 else 8)
     p.paragraph_format.space_after = Pt(6)
+    p.paragraph_format.keep_with_next = True
     set_font(p.add_run(text), "黑体", sizes[level], True, (20, 40, 80))
     return p
 
 
 def code_block(doc, text):
-    for line in text.strip("\n").splitlines():
+    lines = text.strip("\n").splitlines()
+    for idx, line in enumerate(lines):
         p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        p.paragraph_format.left_indent = Cm(0.5)
         p.paragraph_format.space_after = Pt(0)
-        p.paragraph_format.line_spacing = 1.1
-        set_font(p.add_run(line), "Consolas", 9, False, (40, 40, 40))
+        p.paragraph_format.line_spacing = 1.15
+        if idx < len(lines) - 1:
+            p.paragraph_format.keep_with_next = True
+        pPr = p._p.get_or_add_pPr()
+        shd = OxmlElement("w:shd")
+        shd.set(qn("w:val"), "clear")
+        shd.set(qn("w:fill"), "F3F4F6")
+        pPr.append(shd)
+        set_font(p.add_run(line if line else " "), "Consolas", 9, False, (40, 40, 40))
 
 
 def table(doc, headers, rows, widths=None):
     t = doc.add_table(rows=1, cols=len(headers))
     t.style = "Table Grid"
+    t.alignment = WD_TABLE_ALIGNMENT.CENTER
+    t.autofit = False
+    layout = OxmlElement("w:tblLayout")
+    layout.set(qn("w:type"), "fixed")
+    t._tbl.tblPr.append(layout)
     for i, h in enumerate(headers):
         c = t.rows[0].cells[i]
         c.text = ""
-        set_font(c.paragraphs[0].add_run(str(h)), "黑体", 9, True)
+        c.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+        p = c.paragraphs[0]
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.space_after = Pt(2)
+        set_font(p.add_run(str(h)), "黑体", 9, True)
     for row in rows:
         cells = t.add_row().cells
         for i, v in enumerate(row):
-            cells[i].text = ""
-            set_font(cells[i].paragraphs[0].add_run(str(v)), "宋体", 9)
+            c = cells[i]
+            c.text = ""
+            c.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+            p = c.paragraphs[0]
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p.paragraph_format.space_after = Pt(2)
+            set_font(p.add_run(str(v)), "宋体", 9)
     if widths:
         for r in t.rows:
             for i, w in enumerate(widths):
@@ -79,11 +115,15 @@ def table(doc, headers, rows, widths=None):
     return t
 
 
-def figure(doc, path, caption, width=15.2):
+def figure(doc, path, caption, width=14.2):
     p = doc.add_paragraph()
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.space_before = Pt(4)
+    p.paragraph_format.space_after = Pt(2)
+    p.paragraph_format.keep_with_next = True
     p.add_run().add_picture(str(path), width=Cm(width))
-    cp = para(doc, caption, size=9.5, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=10)
+    cp = para(doc, caption, size=9.5, align=WD_ALIGN_PARAGRAPH.CENTER,
+              space_after=10, indent=False)
     for r in cp.runs:
         r.font.color.rgb = RGBColor(80, 80, 80)
 
@@ -94,18 +134,73 @@ def fmt(v, digits=1, suffix=""):
     return f"{v:.{digits}f}{suffix}"
 
 
+def section_props(base, start=None):
+    """生成分节属性：新页开始，不显示页码；start 不为空时重启页码。"""
+    s = deepcopy(base)
+    for tag in ("w:headerReference", "w:footerReference", "w:type", "w:pgNumType"):
+        for e in s.findall(qn(tag)):
+            s.remove(e)
+    t = OxmlElement("w:type")
+    t.set(qn("w:val"), "nextPage")
+    s.insert(0, t)
+    if start is not None:
+        pn = OxmlElement("w:pgNumType")
+        pn.set(qn("w:start"), str(start))
+        cols = s.find(qn("w:cols"))
+        if cols is not None:
+            s.insert(list(s).index(cols), pn)
+        else:
+            s.append(pn)
+    return s
+
+
 def build():
     doc = Document(ROOT / "report" / "REPORT_TEMPLATE.docx")
-    # 填写答题纸封面身份信息（签名与日期保持空白，按课程通知另行提交）
+    base_sect = doc.element.body.find(qn("w:sectPr"))
+
+    # 模板固定部分：只填写答题纸封面身份信息；签名与日期保持空白
     t = doc.tables[0]
     t.rows[1].cells[1].text = "2024280203"
     t.rows[1].cells[6].text = "关乐宜"
 
-    doc.add_page_break()
+    # 第 1 节：签名页独立成节，无页码
+    sig_p = doc.paragraphs[11]._p  # 模板「学生签名：____  日期：____」段落
+    sig_p.get_or_add_pPr().append(section_props(base_sect))
+
+    # 第 2 节：空白页（仅一个空段落），无页码
+    blank_p = OxmlElement("w:p")
+    blank_pPr = OxmlElement("w:pPr")
+    blank_pPr.append(section_props(base_sect))
+    blank_p.append(blank_pPr)
+    body = doc.element.body
+    body.insert(list(body).index(base_sect), blank_p)
+
+    # 第 3 节（文档末尾 sectPr）：页码从 1 重启，保留模板居中页脚样式
+    for e in base_sect.findall(qn("w:pgNumType")):
+        base_sect.remove(e)
+    pn = OxmlElement("w:pgNumType")
+    pn.set(qn("w:start"), "1")
+    cols = base_sect.find(qn("w:cols"))
+    if cols is not None:
+        base_sect.insert(list(base_sect).index(cols), pn)
+    else:
+        base_sect.append(pn)
+    # 总页数按报告正文节统计，避免「第 1 页 共 11 页」的口径错位
+    for rel in doc.part.rels.values():
+        if "footer" in rel.reltype:
+            fp = rel.target_part
+            el = getattr(fp, "element", None)
+            if el is not None:
+                for instr in el.iter(qn("w:instrText")):
+                    if instr.text and "NUMPAGES" in instr.text:
+                        instr.text = instr.text.replace("NUMPAGES", "SECTIONPAGES")
+
+    # 报告正文（主标题、副标题均居中）
     para(doc, "面向 AI Agents 的智能交换网络设计与仿真——AgentSwitch",
-         size=18, bold=True, name="黑体", align=WD_ALIGN_PARAGRAPH.CENTER, space_after=4)
+         size=18, bold=True, name="黑体", align=WD_ALIGN_PARAGRAPH.CENTER,
+         space_after=4, indent=False)
     para(doc, "关乐宜　学号 2024280203　现代交换原理期末项目",
-         size=10.5, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=14)
+         size=10.5, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=14, indent=False)
 
     # 一、原理比较
     heading(doc, "一、项目概述与交换原理比较")
@@ -149,8 +244,8 @@ def build():
         ["调试输出不写 stdout", "student.py 不使用 print，stdout 仅承载动作 JSON"],
     ], [6.0, 9.8])
     heading(doc, "2.2 成功交换与故障恢复时序", 2)
-    figure(doc, FIG / "success_sequence.png", "图 2　一次成功交换时序图（注册 → 请求 → 派发 → 回执 → 快照）", 14.2)
-    figure(doc, FIG / "failure_sequence.png", "图 3　节点故障恢复时序图（下线 → 回队列 → 改路 → 唯一交付 → 旧回执忽略）", 14.2)
+    figure(doc, FIG / "success_sequence.png", "图 2　一次成功交换时序图（注册 → 请求 → 派发 → 回执 → 快照）")
+    figure(doc, FIG / "failure_sequence.png", "图 3　节点故障恢复时序图（下线 → 回队列 → 改路 → 唯一交付 → 旧回执忽略）")
     para(doc, "操作台 frontend/server.py 使用同一个真实 Switch 实例：把 start 动作转换为 now + delay 时刻的 done 事件，"
               "把 request 的 deadline 转换为 tick 事件，页面展示拓扑、节点负载、等待队列、动态转发路径与任务结果，"
               "启动方式为 python frontend/server.py。")
@@ -192,7 +287,7 @@ for each ready task T in waiting (FCFS, deps all completed):
               "完整参数与逐点指标见 results/raw_data.json，脚本为 results/experiment.py。")
 
     a = RAW["experiments"]["arrival_rate"]
-    figure(doc, RES / "fig1_arrival_rate.png", "图 4　到达率与按时完成率（8 节点、120 请求、允许时长 8 秒）", 14.2)
+    figure(doc, RES / "fig1_arrival_rate.png", "图 4　到达率与按时完成率（8 节点、120 请求、允许时长 8 秒）")
     table(doc, ["缩放", "到达率(请求/秒)", "random", "round_robin", "least_load", "custom"], [
         [r["scale"], fmt(r["arrival_rate_per_sec"], 2)]
         + [fmt(r[m]["rate"] * 100, 1, "%") for m in RAW["modes"]] for r in a
@@ -202,7 +297,7 @@ for each ready task T in waiting (FCFS, deps all completed):
               "在 10.00 请求/秒时同降至 21.7%。反例：极高到达率下 custom 相对优势消失，因为超时主要由总容量不足决定。")
 
     b = RAW["experiments"]["node_count"]
-    figure(doc, RES / "fig2_node_count.png", "图 5　节点数量与平均服务时延（120 请求、到达强度 1 请求/秒）", 14.2)
+    figure(doc, RES / "fig2_node_count.png", "图 5　节点数量与平均服务时延（120 请求、到达强度 1 请求/秒）")
     table(doc, ["节点数", "custom 时延(秒)", "custom 完成率", "least_load 时延(秒)", "random 时延(秒)"], [
         [r["nodes"], fmt(r["custom"]["avg_delivery_delay"], 2), fmt(r["custom"]["rate"] * 100, 1, "%"),
          fmt(r["least_load"]["avg_delivery_delay"], 2), fmt(r["random"]["avg_delivery_delay"], 2)] for r in b
@@ -213,7 +308,7 @@ for each ready task T in waiting (FCFS, deps all completed):
               "完成率短暂回落至 71.7%，说明单纯增加节点数不保证单调改善，能力覆盖同样关键。")
 
     c = RAW["experiments"]["offline_ratio"]
-    figure(doc, RES / "fig3_offline_ratio.png", "图 6　故障比例与按时完成率（12 节点、150 个相同业务请求）", 14.2)
+    figure(doc, RES / "fig3_offline_ratio.png", "图 6　故障比例与按时完成率（12 节点、150 个相同业务请求）")
     table(doc, ["离线比例", "离线节点数", "random", "round_robin", "least_load", "custom"], [
         [f"{int(r['offline_ratio']*100)}%", r["offline_nodes"]]
         + [fmt(r[m]["rate"] * 100, 1, "%") for m in RAW["modes"]] for r in c
@@ -223,7 +318,7 @@ for each ready task T in waiting (FCFS, deps all completed):
               "60% 离线时仅剩 5 个节点，四策略同降至 30% 左右，容量成为主要瓶颈。")
 
     e = RAW["experiments"]["unit_cost"]
-    figure(doc, RES / "fig4_unit_cost.png", "图 7　各策略单位成功任务成本（常规 / 突发 / 高负载故障）", 14.2)
+    figure(doc, RES / "fig4_unit_cost.png", "图 7　各策略单位成功任务成本（常规 / 突发 / 高负载故障）")
     table(doc, ["场景", "random", "round_robin", "least_load", "custom"], [
         [r["scene"]] + [fmt(r[m]["cost"], 2) for m in RAW["modes"]] for r in e
     ], [3.0, 3.2, 3.4, 3.2, 3.0])
@@ -263,7 +358,8 @@ for each ready task T in waiting (FCFS, deps all completed):
               "《现代交换原理》课程实验四 PRD（电话交换原理对照）。")
 
     doc.save(REPORT)
-    print("报告已写入:", REPORT, "段落数:", len(doc.paragraphs), "表格数:", len(doc.tables))
+    print("报告已写入:", REPORT, "段落数:", len(doc.paragraphs),
+          "表格数:", len(doc.tables), "分节数:", len(doc.sections))
 
 
 if __name__ == "__main__":

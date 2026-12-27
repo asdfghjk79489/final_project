@@ -32,6 +32,6 @@ stale done T1 A    -> []
 | 操作台状态真实性 | 拓扑、负载、路径、队列、结果来自真实 Switch | GET/POST 实测：注册 4 节点、提交 T1→A、推进得 result、下线 A 后 online 变为 B/C/D | `python frontend/server.py`；`frontend/README.md` |
 | 自拟测试与先失败后通过 | ≥3 个自拟测试，2 个保留真实失败→通过记录 | 4 项通过；`fail_then_pass.log` 自动捕获 BrokenOffline 与 BrokenDone 两次真实 AssertionError | `python student_tests/run_tests.py` |
 | 四组对照实验与四图 | 到达率、节点数、故障比例、策略成本，保存种子与原始数据 | 种子 42，四张 PNG 与 `raw_data.json`；到达率 0.24→10.00 时完成率 100%→21.7%，故障 0%→60% 时 86.7%→30.7% | `python results/experiment.py` |
-| 学校模板实验报告 | 按 `report/REPORT.docx` 模板填写五项证据 | 71 段、8 表、7 图、约 5287 字；姓名关乐宜、学号 2024280203 已填，签名留空 | `python report/build_report.py`；`report/figures/` |
+| 学校模板实验报告 | 按 `report/REPORT.docx` 模板填写五项证据 | 71 段、8 表、7 图、约 5287 字；姓名关乐宜、学号 2024280203 已填，签名留空；签名页与模板固定格式逐段一致，独立成第 1 节；第 2 节为空白页；第 3 节报告正文页码从 1 起共 9 页（全文 11 页） | `python report/build_report.py`；`report/figures/` |
 
 先失败后通过的真实记录已由 `student_tests/run_tests.py` 生成于 `student_tests/fail_then_pass.log`，详见 `student_tests/README.md`。
