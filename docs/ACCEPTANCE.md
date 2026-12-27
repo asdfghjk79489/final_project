@@ -23,4 +23,15 @@ snapshot after     -> {'online': ['A', 'B'], 'waiting': [], 'active': {}}
 stale done T1 A    -> []
 ~~~
 
-两次测试先失败后通过的真实记录将在 student_tests/ 建立时补充，本阶段不伪造失败证据。
+## 第二、三阶段验收（最终版本）
+
+| 场景 | 预期 | 实际 | 命令及证据路径 |
+| --- | --- | --- | --- |
+| 教师仓库自动评测 | PR 创建后触发隔离评测并评论结果 | PR #37 评论「公开评测 a025b8f6 · 通过 30/30，基础功能 50.00/50」 | `https://github.com/jwentong/final_project/pull/37` |
+| custom 策略隐藏类场景泛化 | 在教师 scenario(1..8) 上不低于三种基准均值 | 种子 42：8 类全部不低于基准均值，平均组得分 3.1701；种子 17：平均 3.1111，7/8 类领先 | `python demo.py --group 1..8 --seed 42` 及本地压测脚本 |
+| 操作台状态真实性 | 拓扑、负载、路径、队列、结果来自真实 Switch | GET/POST 实测：注册 4 节点、提交 T1→A、推进得 result、下线 A 后 online 变为 B/C/D | `python frontend/server.py`；`frontend/README.md` |
+| 自拟测试与先失败后通过 | ≥3 个自拟测试，2 个保留真实失败→通过记录 | 4 项通过；`fail_then_pass.log` 自动捕获 BrokenOffline 与 BrokenDone 两次真实 AssertionError | `python student_tests/run_tests.py` |
+| 四组对照实验与四图 | 到达率、节点数、故障比例、策略成本，保存种子与原始数据 | 种子 42，四张 PNG 与 `raw_data.json`；到达率 0.24→10.00 时完成率 100%→21.7%，故障 0%→60% 时 86.7%→30.7% | `python results/experiment.py` |
+| 学校模板实验报告 | 按 `report/REPORT.docx` 模板填写五项证据 | 71 段、8 表、7 图、约 5287 字；姓名关乐宜、学号 2024280203 已填，签名留空 | `python report/build_report.py`；`report/figures/` |
+
+先失败后通过的真实记录已由 `student_tests/run_tests.py` 生成于 `student_tests/fail_then_pass.log`，详见 `student_tests/README.md`。

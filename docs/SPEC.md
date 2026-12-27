@@ -1,8 +1,8 @@
-# 系统规格（第一阶段：跑通一次任务交换）
+# 系统规格（完整版本）
 
 ## 1. 用户需求与场景
 
-实现一台面向 AI Agents 的应用层交换机。请求方只知道要做什么（能力）或指定接收方（节点 ID），交换机依据注册表、能力、容量和截止时间选择执行节点，追踪执行过程，把结果交回请求方。本阶段先跑通一次完整交换：注册 A、B，查询 math 服务，向指定节点派发任务 T1，核对回执只交付一次，最后确认 active 为空并保存前后两次快照。
+实现一台面向 AI Agents 的应用层交换机。请求方只知道要做什么（能力）或指定接收方（节点 ID），交换机依据注册表、能力、容量和截止时间选择执行节点，追踪执行过程，把结果交回请求方。同时支持并发容量排队、前驱依赖与并行汇合、故障改路、超时与取消、五种选路策略，以及基于真实 Switch 实例的可交互操作台。
 
 ## 2. 交换对象与协议
 
@@ -11,12 +11,12 @@
 | 事件 | 字段 | 语义 |
 | --- | --- | --- |
 | register | agent{id, skills, capacity, delay, cost} | 注册或更新节点；重复注册更新能力并保留占用 |
-| offline | id | 节点下线，原执行任务回到等待队列（后续阶段） |
+| offline | id | 节点下线，原执行任务回到等待队首并立即重调度 |
 | discover | skill、target | 按能力和可选目标查询在线节点，包含忙节点 |
 | request | task{id, skill, deadline, deps, target} | 提交任务；重复编号忽略 |
 | done | id、agent | 任务回执，仅接受当前匹配的执行节点 |
-| cancel | id | 撤销尚未结束的任务（后续阶段） |
-| tick | 可选 id | 检查到期任务（后续阶段） |
+| cancel | id | 撤销尚未结束的任务，返回 cancelled 并释放资源 |
+| tick | 可选 id | 时钟达到 deadline 时返回 expire 并释放资源 |
 
 输出动作：`["found", [id,...]]`、`["start", task_id, agent_id]`、`["result", task_id]`、`["expire", task_id]`、`["reject", task_id]`、`["cancelled", task_id]`；无动作返回 `[]`。`snapshot()` 返回 `{"online": [...], "waiting": [...], "active": {...}}`，在线节点按 ID 升序，等待队列按入队顺序，活动任务映射到执行节点。
 
@@ -44,12 +44,19 @@
 - 单个任务最多交付一次；回执必须核对执行者归属，防止旧回执重复交付。
 - 仅用 Python 3.12 标准库与教师提供的 baselines.py；标准输出留给协议 JSON，调试信息写 sys.stderr；单次响应不超过 64 KiB、4 秒。
 - 每组场景从新的 Switch 实例开始；不读取评测文件，不硬编码答案。
+- 八条不变式：重复 request 返回 `[]`；唯一交付与旧回执过滤；不超容量；依赖满足才 start；deadline 严格约束；终态动作仅含 `[op, tid]`；snapshot 只读且字段固定；不向 stdout 打印调试信息。
+
+## 4.1 custom 选路规格
+
+在候选集中先排除必超时节点（`now + delay < deadline`），再按 `0.8 * delay / slack + 1.5 * busy / capacity` 升序选节点，`slack = max(1, deadline - now)`；平手按 `cost / capacity`、ID 升序。四种基准模式通过 `baselines.choose` 实现，random 固定种子 42，轮询游标仅在成功派发后递增。
 
 ## 5. 验收条件
 
 - 第一阶段验收：注册 A、B；`discover(skill="math")` 返回 `["found", ["A", "B"]]`；向指定节点 A 提交 T1 返回 `[["start","T1","A"]]`；A 的 done 返回 `[["result","T1"]]`；两次快照前后一致且最终 active 为空。
-- 公开测试命令 `python run_public_tests.py`，第一阶段至少覆盖 01 注册、02 重复注册、05 按 ID、06 按能力、07 能力缺失、08 能力变化、09 转发、10 关联结果、11 指定接收端、12 无路由、28 重复请求、29 运行快照。
-- 后续阶段（故障改路、容量排队、前驱与并行汇合、超时与取消、custom 策略）在 PLAN.md 中单列，接口保持兼容。
+- 公开测试命令 `python run_public_tests.py`：30/30 PASS，基础功能 50.00/50；教师仓库 PR #37 自动评测同结果。
+- 自拟测试 `python student_tests/run_tests.py`：4 项通过，含 2 项先失败后通过真实记录。
+- 对照实验 `python results/experiment.py`：固定种子 42 生成四张图与 raw_data.json。
+- 操作台 `python frontend/server.py`：所有状态来自真实 Switch 实例。
 
 ## 6. 时序图
 

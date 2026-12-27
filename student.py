@@ -113,13 +113,19 @@ class Switch:
         return actions + self._schedule(mode)
 
     def _choose(self, candidates, task, mode):
+        """custom 策略：先排除必超时节点，再按时延裕度与容量利用率加权评分。
+
+        评分 = 0.8 * delay / slack + 1.5 * busy / capacity，平手时优先单位容量成本低、
+        ID 小的节点。成本不进入主评分，因为仿真成本在 C<=4 时收益封顶，过度压低费用
+        会把任务集中到慢节点并降低公平性指数；减少超时重试本身已降低单位成功成本。
+        """
         if mode != "custom":
             return choose(candidates, mode, self.cursor, self.rng)
         feasible = [a for a in candidates if self.now + a["delay"] < task["deadline"]]
         pool = feasible or candidates
+        slack = max(1, task["deadline"] - self.now)
         return min(pool, key=lambda a: (
-            (self.now + a["delay"]) / max(1, task["deadline"] - self.now),
-            a["busy"] / a["capacity"],
+            0.8 * a["delay"] / slack + 1.5 * a["busy"] / a["capacity"],
             a["cost"] / a["capacity"],
             a["id"],
         ))
